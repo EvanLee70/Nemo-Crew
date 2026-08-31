@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>네모의 작업실 — 아이디어 넣기</title>
+<style>
+  body { font-family: -apple-system, sans-serif; background:#fafafa; color:#111318; max-width:640px; margin:40px auto; padding:0 20px; }
+  h1 { font-size: 28px; }
+  textarea { width:100%; font-size:20px; padding:14px; border-radius:12px; border:1px solid #ccc; min-height:120px; box-sizing:border-box; }
+  button { margin-top:12px; font-size:20px; font-weight:800; padding:14px 24px; border-radius:12px; border:none; background:#111318; color:#fafafa; cursor:pointer; }
+  #status { margin-top:20px; font-size:18px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+  <h1>아이디어를 넣어주세요</h1>
+  <textarea id="idea" placeholder="예: 할 일 목록 웹앱"></textarea>
+  <button id="submit">만들어줘</button>
+  <div id="status"></div>
+  <script>
+    const statusEl = document.getElementById('status')
+    document.getElementById('submit').addEventListener('click', async () => {
+      const text = document.getElementById('idea').value
+      statusEl.textContent = '보내는 중...'
+      const res = await fetch('/api/idea', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      })
+      const data = await res.json()
+      if (!data.job_id) {
+        statusEl.textContent = data.message || data.detail || '오류가 생겼습니다.'
+        return
+      }
+      statusEl.textContent = '만드는 중... (몇 분 걸릴 수 있어요)'
+      const poll = async () => {
+        const r = await fetch(`/api/status/${data.job_id}`)
+        const s = await r.json()
+        if (s.state === 'done') {
+          statusEl.textContent = `완성! ${s.repo_path}`
+        } else if (s.state === 'failed') {
+          statusEl.textContent = `실패했어요.\n${s.log || ''}`
+        } else {
+          setTimeout(poll, 4000)
+        }
+      }
+      poll()
+    })
+  </script>
+</body>
+</html>

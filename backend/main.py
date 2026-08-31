@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import re
 import threading
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .jobs import JobState, JobStore
@@ -11,6 +13,7 @@ from .pipeline import run_pipeline
 
 store = JobStore()
 app = FastAPI(title="Nemo-Crew")
+app.mount("/web", StaticFiles(directory=str(Path(__file__).resolve().parent.parent / "web"), html=True), name="web")
 
 
 class IdeaRequest(BaseModel):
