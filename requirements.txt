@@ -1,7 +1,7 @@
 fastapi
 uvicorn[standard]
 pydantic
-crewai
+crewai[google-genai]
 crewai-tools
 python-dotenv
 requests
