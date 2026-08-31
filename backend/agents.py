@@ -7,7 +7,7 @@ from pathlib import Path
 from crewai import Agent, Crew, Process, Task
 from crewai_tools import FileWriterTool
 
-from .tools import shell_exec
+from .tools import make_shell_exec_tool
 
 PRODUCTS_DIR = Path(os.getenv("PRODUCTS_DIR", str(Path(__file__).resolve().parent.parent / "products")))
 
@@ -48,7 +48,7 @@ def build_app(spec: str, previous_log: str, idea_slug: str) -> str:
         goal="스펙대로 실제 동작하는 작은 앱을 만든다",
         backstory="빠르게 동작하는 것부터 만들고 다듬는 실용주의 엔지니어. 과설계를 하지 않는다.",
         llm=_model(),
-        tools=[FileWriterTool(), shell_exec],
+        tools=[FileWriterTool(), make_shell_exec_tool(str(repo_path))],
         verbose=True,
     )
     retry_note = f"\n\n이전 시도 QA 결과(고쳐야 함):\n{previous_log}" if previous_log else ""
@@ -98,7 +98,7 @@ def verify_app(repo_path: str) -> tuple[bool, str]:
         goal="만들어진 앱이 실제로 동작하는지 실행해서 확인한다",
         backstory="말보다 실행 결과를 믿는 깐깐한 QA. 직접 돌려보지 않고는 통과시키지 않는다.",
         llm=_model(),
-        tools=[shell_exec],
+        tools=[make_shell_exec_tool(repo_path)],
         verbose=True,
     )
     task = Task(
