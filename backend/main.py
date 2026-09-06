@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -12,11 +13,25 @@ from .jobs import JobState, JobStore
 from .pipeline import run_pipeline
 
 store = JobStore()
-app = FastAPI(title="Nemo-Crew")
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    from .scheduler import start_scheduler
+
+    start_scheduler()
+    yield
+
+
+app = FastAPI(title="Nemo-Crew", lifespan=_lifespan)
 app.mount("/web", StaticFiles(directory=str(Path(__file__).resolve().parent.parent / "web"), html=True), name="web")
 
 
 class IdeaRequest(BaseModel):
+    text: str
+
+
+class ChatRequest(BaseModel):
     text: str
 
 
@@ -50,6 +65,17 @@ def _run_job(job_id: str, idea: str) -> None:
         return
     store.finish_job(job_id, result.state, result.repo_path, result.log)
 
+    from .episode_log import record_pipeline_result
+
+    record_pipeline_result(idea, result)
+    if result.state == JobState.DONE and result.repo_path:
+        from .agents import polish_readme
+
+        try:
+            polish_readme(result.repo_path)
+        except Exception:  # noqa: BLE001 — 마케팅 후처리 실패가 빌드 성공 자체를 무효화하면 안 된다
+            pass
+
 
 @app.get("/api/health")
 def health() -> dict:
@@ -75,3 +101,13 @@ def get_status(job_id: str) -> dict:
     if not job:
         raise HTTPException(status_code=404, detail="job을 찾을 수 없습니다.")
     return {"state": job.state.value, "repo_path": job.repo_path, "log": job.log}
+
+
+@app.post("/api/chat")
+def chat(payload: ChatRequest) -> dict:
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="메시지가 비어 있습니다.")
+    from . import orchestrator
+
+    return orchestrator.route_message(text)

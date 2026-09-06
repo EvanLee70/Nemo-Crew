@@ -3,5 +3,6 @@ uvicorn[standard]
 pydantic
 crewai[google-genai]
 crewai-tools
+apscheduler
 python-dotenv
 requests
