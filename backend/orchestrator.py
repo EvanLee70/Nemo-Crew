@@ -8,6 +8,8 @@ from crewai import Agent, Crew, Process, Task
 
 from . import db
 from .agents import _model, fix_bug, healthcheck, respond_to_feedback
+from .agents._common import settings
+from .jobs import JobState
 
 INTENTS = ("new_idea", "status_query", "bug_report", "feedback")
 _INTENT_RE = re.compile(r"INTENT:\s*(new_idea|status_query|bug_report|feedback)", re.IGNORECASE)
@@ -96,7 +98,11 @@ def _handle_new_idea(idea: str, reply: str) -> dict:
     from . import main  # 순환 참조 회피 — main이 이미 갖고 있는 store/_run_job/파이프라인을 그대로 재사용
 
     try:
-        job = main.store.start_job()
+        job = main.store.start_job(
+            kind="new_idea",
+            idea=idea,
+            target_url=settings.healthcheck_url,
+        )
     except RuntimeError:
         return {"intent": "new_idea", "reply": "지금 다른 작업을 처리하고 있어요. 끝나면 다시 말씀해주세요."}
     threading.Thread(target=main._run_job, args=(job.id, idea), daemon=True).start()
@@ -104,26 +110,69 @@ def _handle_new_idea(idea: str, reply: str) -> dict:
 
 
 def _handle_status_query(reply: str) -> dict:
-    ok, detail = healthcheck("http://127.0.0.1:8000/api/health")
+    ok, detail = healthcheck(settings.healthcheck_url)
     status_line = "서비스가 정상 동작 중이에요." if ok else f"서비스 상태 확인에 실패했어요 ({detail})."
     return {"intent": "status_query", "reply": f"{reply}\n{status_line}"}
 
 
 def _handle_bug_report(message: str, reply: str) -> dict:
+    from . import main
+
     projects = db.list_projects()
     target = projects[0] if projects else None
     if not target or not target.get("repo_path"):
         return {"intent": "bug_report", "reply": f"{reply}\n아직 접수된 프로젝트가 없어서 바로 고칠 대상이 없어요."}
     repo_path = target["repo_path"]
 
-    def _run() -> None:
+    try:
+        job = main.store.start_job(
+            kind="bug_report",
+            idea=message,
+            repo_path=repo_path,
+            target_url=settings.healthcheck_url,
+        )
+    except RuntimeError:
+        return {"intent": "bug_report", "reply": "지금 다른 작업을 처리하고 있어요. 끝나면 다시 말씀해주세요."}
+
+    threading.Thread(
+        target=_run_bug_job,
+        args=(job.id, repo_path, message),
+        daemon=True,
+    ).start()
+    return {
+        "intent": "bug_report",
+        "job_id": job.id,
+        "reply": f"{reply}\n최근 프로젝트({repo_path})에서 재현·수정을 시작했어요.",
+    }
+
+
+def _record_job(job_id: str) -> None:
+    from . import main
+    from .episode_log import record_job_result
+
+    job = main.store.get(job_id)
+    if job is not None:
         try:
-            fix_bug(repo_path, message)
-        except Exception:  # noqa: BLE001 — 백그라운드 수정 실패는 다음 상태질문 때 확인하게 두고 조용히 종료
+            record_job_result(job)
+        except Exception:  # noqa: BLE001 — 기록 실패가 잡 상태를 되돌리면 안 된다
             pass
 
-    threading.Thread(target=_run, daemon=True).start()
-    return {"intent": "bug_report", "reply": f"{reply}\n최근 프로젝트({repo_path})에서 재현·수정을 시작했어요."}
+
+def _run_bug_job(job_id: str, repo_path: str, bug_report: str) -> None:
+    from . import main
+
+    try:
+        fixed_repo_path = fix_bug(repo_path, bug_report)
+    except Exception as exc:  # noqa: BLE001 — 백그라운드 수정 실패를 영속 상태로 남긴다
+        main.store.finish_job(job_id, JobState.FAILED, log=f"오류: {exc}")
+    else:
+        main.store.finish_job(
+            job_id,
+            JobState.DONE,
+            repo_path=fixed_repo_path or repo_path,
+            log="버그 수정 완료",
+        )
+    _record_job(job_id)
 
 
 def _handle_feedback(message: str, reply: str) -> dict:

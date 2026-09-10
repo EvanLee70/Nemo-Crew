@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from crewai import Agent, Crew, Process, Task
 
 from ..tools import make_shell_exec_tool
@@ -29,5 +27,4 @@ def fix_bug(repo_path: str, bug_report: str) -> str:
     )
     crew = Crew(agents=[agent], tasks=[task], process=Process.sequential)
     fix_spec = str(crew.kickoff())
-    idea_slug = Path(repo_path).name
-    return build_app(fix_spec, "", idea_slug)
+    return build_app(fix_spec, "", repo_path=repo_path)

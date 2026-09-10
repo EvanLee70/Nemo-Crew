@@ -1,8 +1,8 @@
-fastapi
-uvicorn[standard]
-pydantic
-crewai[google-genai]
-crewai-tools
-apscheduler
-python-dotenv
-requests
+fastapi==0.141.1
+uvicorn[standard]==0.52.4
+pydantic==2.12.5
+crewai[google-genai]==1.15.18
+crewai-tools==1.15.18
+APScheduler==3.11.3
+python-dotenv==1.2.3
+requests==2.34.2

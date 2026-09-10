@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import threading
+
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import db
 from .agents import healthcheck
+from .agents._common import settings
 
 HEALTHCHECK_INTERVAL_MINUTES = 30
+_scheduler: BackgroundScheduler | None = None
+_scheduler_lock = threading.Lock()
 
 
 def _healthcheck_job() -> None:
@@ -13,7 +18,8 @@ def _healthcheck_job() -> None:
     for project in db.list_projects():
         if project["status"] != "done" or not project.get("repo_path"):
             continue
-        ok, detail = healthcheck("http://127.0.0.1:8000/api/health")
+        target_url = project.get("target_url") or settings.healthcheck_url
+        ok, detail = healthcheck(target_url)
         db.add_episode(project["id"], f"헬스체크: {'정상' if ok else '실패'} ({detail})")
 
 
@@ -25,8 +31,32 @@ def _bug_followup_job() -> None:
 
 
 def start_scheduler() -> BackgroundScheduler:
-    scheduler = BackgroundScheduler()
-    scheduler.add_job(_healthcheck_job, "interval", minutes=HEALTHCHECK_INTERVAL_MINUTES, id="healthcheck")
-    scheduler.add_job(_bug_followup_job, "interval", minutes=HEALTHCHECK_INTERVAL_MINUTES, id="bug_followup")
-    scheduler.start()
-    return scheduler
+    global _scheduler
+    with _scheduler_lock:
+        if _scheduler is not None and _scheduler.running:
+            return _scheduler
+        _scheduler = BackgroundScheduler()
+        _scheduler.add_job(
+            _healthcheck_job,
+            "interval",
+            minutes=HEALTHCHECK_INTERVAL_MINUTES,
+            id="healthcheck",
+        )
+        _scheduler.add_job(
+            _bug_followup_job,
+            "interval",
+            minutes=HEALTHCHECK_INTERVAL_MINUTES,
+            id="bug_followup",
+        )
+        _scheduler.start()
+        return _scheduler
+
+
+def stop_scheduler() -> None:
+    global _scheduler
+    with _scheduler_lock:
+        if _scheduler is None:
+            return
+        if _scheduler.running:
+            _scheduler.shutdown(wait=False)
+        _scheduler = None

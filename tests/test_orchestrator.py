@@ -1,9 +1,17 @@
 import time
 
 from backend import db, main, orchestrator
+from backend.jobs import JobStore
 
 
-def test_route_new_idea_starts_job(monkeypatch):
+def _isolated_store(monkeypatch, tmp_path):
+    store = JobStore(tmp_path / "jobs.sqlite")
+    monkeypatch.setattr(main, "store", store)
+    return store
+
+
+def test_route_new_idea_starts_job(monkeypatch, tmp_path):
+    _isolated_store(monkeypatch, tmp_path)
     monkeypatch.setattr(main, "_run_job", lambda job_id, idea: None)  # 실제 파이프라인 실행은 차단
 
     result = orchestrator.route_message(
@@ -28,7 +36,8 @@ def test_route_status_query_calls_healthcheck(monkeypatch):
     assert "정상" in result["reply"]
 
 
-def test_route_bug_report_targets_latest_project(monkeypatch):
+def test_route_bug_report_targets_latest_project(monkeypatch, tmp_path):
+    _isolated_store(monkeypatch, tmp_path)
     calls: dict = {}
     monkeypatch.setattr(db, "list_projects", lambda: [{"repo_path": "/tmp/repo", "status": "done"}])
 
@@ -50,6 +59,27 @@ def test_route_bug_report_targets_latest_project(monkeypatch):
             break
         time.sleep(0.05)
     assert calls["repo_path"] == "/tmp/repo"
+
+
+def test_bug_report_uses_the_same_persistent_job_model(monkeypatch, tmp_path):
+    store = _isolated_store(monkeypatch, tmp_path)
+    monkeypatch.setattr(db, "list_projects", lambda: [{"repo_path": "/tmp/repo", "status": "done"}])
+    monkeypatch.setattr(orchestrator, "fix_bug", lambda repo_path, report: repo_path)
+
+    result = orchestrator.route_message(
+        "버튼 오류를 고쳐줘",
+        kickoff=lambda message: "INTENT: bug_report\n고쳐볼게요.",
+    )
+
+    assert result["intent"] == "bug_report"
+    assert "job_id" in result
+    for _ in range(20):
+        job = store.get(result["job_id"])
+        if job and job.state.value != "running":
+            break
+        time.sleep(0.05)
+    assert job.state.value == "done"
+    assert JobStore(tmp_path / "jobs.sqlite").get(result["job_id"]).state.value == "done"
 
 
 def test_route_feedback_falls_back_to_manager_reply_on_llm_failure(monkeypatch):

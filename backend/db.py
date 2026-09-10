@@ -1,20 +1,19 @@
 from __future__ import annotations
 
-import os
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
-from pathlib import Path
 
-DB_PATH = Path(
-    os.getenv("NEMO_CREW_DB", str(Path(__file__).resolve().parent.parent / "data" / "nemo_crew.db"))
-)
+from .agents._common import settings
+
+DB_PATH = settings.db_path
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     idea TEXT NOT NULL,
     repo_path TEXT,
+    target_url TEXT,
     status TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -28,19 +27,31 @@ CREATE TABLE IF NOT EXISTS episodes (
 """
 
 
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(projects)")}
+    if "target_url" not in columns:
+        conn.execute("ALTER TABLE projects ADD COLUMN target_url TEXT")
+
+
 def _connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)
+    _ensure_schema(conn)
     return conn
 
 
-def create_project(idea: str, repo_path: str | None, status: str) -> int:
+def create_project(
+    idea: str,
+    repo_path: str | None,
+    status: str,
+    target_url: str | None = None,
+) -> int:
     with closing(_connect()) as conn:
         cur = conn.execute(
-            "INSERT INTO projects (idea, repo_path, status, created_at) VALUES (?, ?, ?, ?)",
-            (idea, repo_path, status, datetime.now(timezone.utc).isoformat()),
+            "INSERT INTO projects (idea, repo_path, target_url, status, created_at) VALUES (?, ?, ?, ?, ?)",
+            (idea, repo_path, target_url, status, datetime.now(timezone.utc).isoformat()),
         )
         conn.commit()
         return cur.lastrowid

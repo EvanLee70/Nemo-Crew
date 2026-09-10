@@ -10,8 +10,21 @@ from ..tools import make_shell_exec_tool
 from ._common import PRODUCTS_DIR, _model
 
 
-def build_app(spec: str, previous_log: str, idea_slug: str) -> str:
-    repo_path = PRODUCTS_DIR / idea_slug
+def build_app(
+    spec: str,
+    previous_log: str,
+    idea_slug: str | None = None,
+    *,
+    repo_path: str | Path | None = None,
+    project_id: str | None = None,
+) -> str:
+    if repo_path is None:
+        if not idea_slug:
+            raise ValueError("idea_slug 또는 repo_path가 필요합니다.")
+        unique_slug = f"{idea_slug}-{project_id}" if project_id else idea_slug
+        repo_path = PRODUCTS_DIR / unique_slug
+    else:
+        repo_path = Path(repo_path)
     repo_path.mkdir(parents=True, exist_ok=True)
     agent = Agent(
         role="엔지니어",

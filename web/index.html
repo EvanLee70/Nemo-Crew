@@ -19,33 +19,101 @@
   <div id="status"></div>
   <script>
     const statusEl = document.getElementById('status')
-    document.getElementById('submit').addEventListener('click', async () => {
-      const text = document.getElementById('idea').value
-      statusEl.textContent = '보내는 중...'
-      const res = await fetch('/api/idea', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-      })
-      const data = await res.json()
-      if (!data.job_id) {
-        statusEl.textContent = data.message || data.detail || '오류가 생겼습니다.'
-        return
-      }
-      statusEl.textContent = '만드는 중... (몇 분 걸릴 수 있어요)'
-      const poll = async () => {
-        const r = await fetch(`/api/status/${data.job_id}`)
-        const s = await r.json()
-        if (s.state === 'done') {
-          statusEl.textContent = `완성! ${s.repo_path}`
-        } else if (s.state === 'failed') {
-          statusEl.textContent = `실패했어요.\n${s.log || ''}`
-        } else {
-          setTimeout(poll, 4000)
+    const ideaEl = document.getElementById('idea')
+    const submitEl = document.getElementById('submit')
+    let activeJobId = localStorage.getItem('nemo-crew-active-job')
+
+    ideaEl.value = localStorage.getItem('nemo-crew-pending-idea') || ''
+
+    const sleep = (milliseconds) => new Promise(resolve => setTimeout(resolve, milliseconds))
+
+    async function requestJson(url, options = {}) {
+      let lastError
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const response = await fetch(url, options)
+          const data = await response.json().catch(() => ({}))
+          if (!response.ok) {
+            const error = new Error(data.detail || data.message || `요청 오류 (${response.status})`)
+            error.retryable = response.status >= 500
+            throw error
+          }
+          return data
+        } catch (error) {
+          lastError = error
+          if (error.retryable === false || attempt === 2) throw error
+          statusEl.textContent = '잠시 문제가 있어 다시 시도하고 있어요...'
+          await sleep(1000 * (attempt + 1))
         }
       }
-      poll()
+      throw lastError
+    }
+
+    async function pollJob(jobId) {
+      while (activeJobId === jobId) {
+        try {
+          const status = await requestJson(`/api/status/${jobId}`)
+          if (status.state === 'done') {
+            statusEl.textContent = `완성! ${status.repo_path || ''}`
+            localStorage.removeItem('nemo-crew-active-job')
+            localStorage.removeItem('nemo-crew-pending-idea')
+            activeJobId = null
+            submitEl.disabled = false
+            return
+          }
+          if (status.state === 'failed') {
+            statusEl.textContent = `실패했어요.\n${status.log || ''}`
+            localStorage.removeItem('nemo-crew-active-job')
+            activeJobId = null
+            submitEl.disabled = false
+            return
+          }
+          statusEl.textContent = '만드는 중... (몇 분 걸릴 수 있어요)'
+        } catch (error) {
+          statusEl.textContent = `상태를 확인하지 못했어요.\n${error.message}\n잠시 후 다시 시도합니다.`
+        }
+        await sleep(4000)
+      }
+    }
+
+    submitEl.addEventListener('click', async () => {
+      if (activeJobId) {
+        statusEl.textContent = '이미 작업 중이에요. 현재 작업을 확인하고 있어요.'
+        return
+      }
+      const text = ideaEl.value.trim()
+      if (!text) {
+        statusEl.textContent = '아이디어를 입력해 주세요.'
+        return
+      }
+      localStorage.setItem('nemo-crew-pending-idea', text)
+      submitEl.disabled = true
+      statusEl.textContent = '보내는 중...'
+      try {
+        const data = await requestJson('/api/idea', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        })
+        if (!data.job_id) {
+          statusEl.textContent = data.message || data.detail || '오류가 생겼습니다. 다시 시도해 주세요.'
+          submitEl.disabled = false
+          return
+        }
+        activeJobId = data.job_id
+        localStorage.setItem('nemo-crew-active-job', activeJobId)
+        await pollJob(activeJobId)
+      } catch (error) {
+        statusEl.textContent = `${error.message || '오류가 생겼습니다.'}\n다시 시도해 주세요.`
+        submitEl.disabled = false
+      }
     })
+
+    if (activeJobId) {
+      submitEl.disabled = true
+      statusEl.textContent = '이전 작업을 다시 확인하고 있어요...'
+      pollJob(activeJobId)
+    }
   </script>
 </body>
 </html>

@@ -9,18 +9,21 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .agents._common import settings
 from .jobs import JobState, JobStore
 from .pipeline import run_pipeline
+from .scheduler import start_scheduler, stop_scheduler
 
-store = JobStore()
+store = JobStore(settings.db_path)
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    from .scheduler import start_scheduler
-
     start_scheduler()
-    yield
+    try:
+        yield
+    finally:
+        stop_scheduler()
 
 
 app = FastAPI(title="Nemo-Crew", lifespan=_lifespan)
@@ -51,7 +54,7 @@ def _run_job(job_id: str, idea: str) -> None:
     def build_fn(spec: str, previous_log: str) -> str:
         from .agents import build_app
 
-        return build_app(spec, previous_log, slug)
+        return build_app(spec, previous_log, slug, project_id=job_id)
 
     def verify_fn(repo_path: str) -> tuple[bool, str]:
         from .agents import verify_app
@@ -62,17 +65,26 @@ def _run_job(job_id: str, idea: str) -> None:
         result = run_pipeline(idea, plan_fn, build_fn, verify_fn)
     except Exception as exc:  # noqa: BLE001 — LLM/네트워크 오류를 잡아 job을 failed로 남긴다
         store.finish_job(job_id, JobState.FAILED, log=f"오류: {exc}")
+        from .episode_log import record_job_result
+
+        job = store.get(job_id)
+        if job is not None:
+            record_job_result(job)
         return
     store.finish_job(job_id, result.state, result.repo_path, result.log)
 
-    from .episode_log import record_pipeline_result
+    from .episode_log import record_job_result
 
-    record_pipeline_result(idea, result)
+    job = store.get(job_id)
+    if job is not None:
+        record_job_result(job)
     if result.state == JobState.DONE and result.repo_path:
         from .agents import polish_readme
+        from .agents.builder import _git_commit_all
 
         try:
             polish_readme(result.repo_path)
+            _git_commit_all(Path(result.repo_path))
         except Exception:  # noqa: BLE001 — 마케팅 후처리 실패가 빌드 성공 자체를 무효화하면 안 된다
             pass
 
