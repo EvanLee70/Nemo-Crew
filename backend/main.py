@@ -100,7 +100,7 @@ def submit_idea(payload: IdeaRequest) -> dict:
     if not text:
         raise HTTPException(status_code=400, detail="아이디어가 비어 있습니다.")
     try:
-        job = store.start_job()
+        job = store.start_job(kind="new_idea", idea=text)
     except RuntimeError:
         return {"state": "busy", "message": "이미 처리 중인 작업이 있습니다. 끝나면 다시 시도해 주세요."}
     threading.Thread(target=_run_job, args=(job.id, text), daemon=True).start()

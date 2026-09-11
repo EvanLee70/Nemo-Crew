@@ -4,5 +4,6 @@ __pycache__/
 *.pyc
 .env
 OPEN-AI_API-Key.txt
+NemoCrew_API-Key.txt
 products/
 data/

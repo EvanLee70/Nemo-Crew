@@ -36,6 +36,7 @@ def test_submit_idea_starts_job_and_status_reports_done(monkeypatch):
     resp = client.post("/api/idea", json={"text": "할일 목록 웹앱"})
     assert resp.status_code == 200
     job_id = resp.json()["job_id"]
+    assert main.store.get(job_id).idea == "할일 목록 웹앱"
 
     # 백그라운드 스레드가 끝날 때까지 짧게 폴링한다 (즉시 조회하면 아직 running일 수 있음)
     body = {}
