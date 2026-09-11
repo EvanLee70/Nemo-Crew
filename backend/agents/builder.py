@@ -4,9 +4,9 @@ import subprocess
 from pathlib import Path
 
 from crewai import Agent, Crew, Process, Task
-from crewai_tools import FileWriterTool
 
-from ..tools import make_shell_exec_tool
+from ..observation_pack import recall_observation_tool
+from ..tools import make_shell_exec_tool, make_write_and_run_tool
 from ._common import PRODUCTS_DIR, _model
 
 
@@ -31,14 +31,20 @@ def build_app(
         goal="스펙대로 실제 동작하는 작은 앱을 만든다",
         backstory="빠르게 동작하는 것부터 만들고 다듬는 실용주의 엔지니어. 과설계를 하지 않는다.",
         llm=_model(),
-        tools=[FileWriterTool(name="file_writer"), make_shell_exec_tool(str(repo_path))],
+        tools=[
+            make_write_and_run_tool(str(repo_path)),
+            make_shell_exec_tool(str(repo_path)),
+            recall_observation_tool,
+        ],
         verbose=True,
     )
     retry_note = f"\n\n이전 시도 QA 결과(고쳐야 함):\n{previous_log}" if previous_log else ""
     task = Task(
         description=(
             f"다음 스펙대로 {repo_path} 디렉터리 안에 실제로 동작하는 작은 앱을 만들어라:\n{spec}{retry_note}\n"
-            "README.md에 실행 방법을 정확한 명령으로 적어라. 파일쓰기 도구와 셸 실행 도구를 써라. "
+            "README.md에 실행 방법을 정확한 명령으로 적어라. write_and_run으로 파일을 쓰고, "
+            "쓴 직후 바로 확인하고 싶으면 then_run에 검증 명령을 같이 넣어 왕복을 줄여라. "
+            "파일 저장과 무관한 명령은 shell_exec을 써라. "
             "git 명령은 직접 실행하지 마라 — 저장은 이 함수가 따로 처리한다."
         ),
         expected_output="완료 보고 텍스트",

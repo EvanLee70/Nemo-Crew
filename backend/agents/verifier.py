@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from crewai import Agent, Crew, Process, Task
 
+from ..observation_pack import recall_observation_tool
 from ..tools import make_shell_exec_tool
 from ._common import _model
 
@@ -12,7 +13,7 @@ def verify_app(repo_path: str) -> tuple[bool, str]:
         goal="만들어진 앱이 실제로 동작하는지 실행해서 확인한다",
         backstory="말보다 실행 결과를 믿는 깐깐한 QA. 직접 돌려보지 않고는 통과시키지 않는다.",
         llm=_model(),
-        tools=[make_shell_exec_tool(repo_path)],
+        tools=[make_shell_exec_tool(repo_path), recall_observation_tool],
         verbose=True,
     )
     task = Task(

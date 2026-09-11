@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from crewai import Agent, Crew, Process, Task
 
+from ..observation_pack import recall_observation_tool
 from ..tools import make_shell_exec_tool
 from ._common import _model
 from .builder import build_app
@@ -14,7 +15,7 @@ def fix_bug(repo_path: str, bug_report: str) -> str:
         goal="버그를 재현하고 정확한 수정 스펙을 작성한다",
         backstory="증상만 보고 고치지 않는다. 항상 먼저 재현해서 원인을 확인하는 신중한 유지보수 담당자.",
         llm=_model(),
-        tools=[make_shell_exec_tool(repo_path)],
+        tools=[make_shell_exec_tool(repo_path), recall_observation_tool],
         verbose=True,
     )
     task = Task(
