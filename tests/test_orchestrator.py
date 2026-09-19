@@ -144,3 +144,11 @@ def test_jev_키가_없으면_조용히_기존_경로(monkeypatch):
                         lambda message: "INTENT: status_query" + chr(10) + "확인해볼게요.")
 
     assert orchestrator.route_message("아무 말")["intent"] == "status_query"
+
+
+def test_접수문구가_criteria_키와_어긋나지_않는다():
+    """드리프트 방지 — 어긋나면 _ACK[choice] 가 KeyError 를 내고, 그 예외는
+    _jev_intent 의 except jev.JevError 를 지나쳐 라우팅을 깨뜨린다 (2026-09-19 자체 점검 지적)."""
+    키 = set(orchestrator._INTENT_QUESTION["intent"]["criteria"])
+    assert 키 == set(orchestrator._ACK)
+    assert 키 == set(orchestrator.INTENTS)

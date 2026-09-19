@@ -30,6 +30,8 @@ TRANSPORTS = {
 }
 INPUT_USD_PER_MTOK = 0.042   # 출력 토큰은 무료 (2026-09 조기접근 고시가)
 _RETRY_STATUS = {429, 503, 529}
+# 확률 합 허용 오차. 제공자가 소수 자리에서 반올림해 보내므로 0 이면 정상 응답도 막히고,
+# 너무 느슨하면 한 항목이 통째로 빠진 응답을 놓친다. 실측 편차는 0.005 미만이라 그 4배로 둔다.
 _SUM_TOLERANCE = 0.02
 
 
@@ -134,6 +136,7 @@ def _validate(qkey: str, question: dict, answer) -> None:
         probabilities = _check_probabilities(qkey, answer, ids)
         if answer.get("choice") not in ids:
             raise JevError(f"[{qkey}] criteria 에 없는 choice: {answer.get('choice')!r}")
+        # 1e-6 은 부동소수 반올림만 흡수하는 여유다 — 동률 선택지를 오답으로 만들지 않기 위함.
         if probabilities[answer["choice"]] < max(probabilities.values()) - 1e-6:
             raise JevError(f"[{qkey}] choice 가 최대 확률 항목이 아니다.")
         return

@@ -38,6 +38,8 @@ _ACK = {
 def _jev_intent(message: str) -> tuple[str, str] | None:
     """의도만 Jev 로 먼저 가른다. 확신이 낮거나 호출이 안 되면 None (크루로 폴백)."""
     try:
+        # choice 는 jev._validate 가 criteria 키 집합과 대조한 뒤에만 돌아온다. _ACK 와의
+        # 어긋남은 test_접수문구가_criteria_키와_어긋나지_않는다 가 막는다.
         answer = jev.ask({"message": message}, _INTENT_QUESTION)["answers"]["intent"]
     except jev.JevError:
         return None
