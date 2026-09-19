@@ -101,3 +101,46 @@ def test_parse_manager_result_defaults_to_feedback_when_no_label():
     intent, reply = orchestrator._parse_manager_result("그냥 아무 텍스트")
     assert intent == "feedback"
     assert reply == "그냥 아무 텍스트"
+
+
+def _jev답(choice: str, confidence: float) -> dict:
+    ids = list(orchestrator._INTENT_QUESTION["intent"]["criteria"])
+    return {"model": "jev-1.13.0", "usage": {"input_tokens": 120},
+            "answers": {"intent": {"choice": choice, "confidence": confidence,
+                                   "probabilities": {i: (confidence if i == choice else
+                                                         (1 - confidence) / 3) for i in ids}}}}
+
+
+def test_jev가_확신하면_크루를_건너뛴다(monkeypatch):
+    """정상 입력 — 의도 판정 1회로 끝나고 매니저 크루(LLM 7명)는 돌지 않는다."""
+    monkeypatch.setattr(orchestrator, "healthcheck", lambda url, timeout=5.0: (True, "status=200"))
+    monkeypatch.setattr(orchestrator.jev, "ask", lambda state, questions, **kw: _jev답("status_query", 0.97))
+    monkeypatch.setattr(orchestrator, "_default_kickoff",
+                        lambda message: (_ for _ in ()).throw(AssertionError("크루가 돌면 안 된다")))
+
+    result = orchestrator.route_message("지금 서비스 잘 돌아가고 있어?")
+    assert result["intent"] == "status_query" and "정상" in result["reply"]
+
+
+def test_jev가_흔들리면_기존_크루로_넘어간다(monkeypatch):
+    """잘못된 입력 — 확신이 문턱 미만이면 판정을 버리고 기존 경로를 쓴다."""
+    monkeypatch.setattr(orchestrator, "healthcheck", lambda url, timeout=5.0: (True, "status=200"))
+    monkeypatch.setattr(orchestrator.jev, "ask", lambda state, questions, **kw: _jev답("new_idea", 0.41))
+    monkeypatch.setattr(orchestrator, "_default_kickoff",
+                        lambda message: "INTENT: status_query" + chr(10) + "확인해볼게요.")
+
+    assert orchestrator.route_message("음")["intent"] == "status_query"
+
+
+def test_jev_키가_없으면_조용히_기존_경로(monkeypatch):
+    """빈 입력(키 없음) — 어댑터가 JevError 를 내도 라우팅은 멈추지 않는다."""
+    monkeypatch.setattr(orchestrator, "healthcheck", lambda url, timeout=5.0: (True, "status=200"))
+
+    def _없음(state, questions, **kw):
+        raise orchestrator.jev.JevError("키 없음")
+
+    monkeypatch.setattr(orchestrator.jev, "ask", _없음)
+    monkeypatch.setattr(orchestrator, "_default_kickoff",
+                        lambda message: "INTENT: status_query" + chr(10) + "확인해볼게요.")
+
+    assert orchestrator.route_message("아무 말")["intent"] == "status_query"

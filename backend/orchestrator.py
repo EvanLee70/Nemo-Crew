@@ -6,13 +6,44 @@ from typing import Callable
 
 from crewai import Agent, Crew, Process, Task
 
-from . import db
+from . import db, jev
 from .agents import _model, fix_bug, healthcheck, respond_to_feedback
 from .agents._common import settings
 from .jobs import JobState
 
 INTENTS = ("new_idea", "status_query", "bug_report", "feedback")
 _INTENT_RE = re.compile(r"INTENT:\s*(new_idea|status_query|bug_report|feedback)", re.IGNORECASE)
+
+# Jev(System One) 빠른 의도 판정 — 라벨 하나 고르자고 전문가 7명 + 매니저 크루를 돌리지 않는다.
+# 키가 없거나 확신이 낮으면 아무 일도 없었던 것처럼 기존 크루로 넘어간다.
+_INTENT_CONFIDENCE = 0.8   # ponytail: 라우팅은 되돌릴 수 있어 0.8. 되돌릴 수 없는 처리면 0.9로 올릴 것
+_INTENT_QUESTION = {"intent": {
+    "type": "choice",
+    "instructions": "A user messaged an app-building bot. Decide what the message is asking for.",
+    "criteria": {
+        "new_idea": "Asks for a new app or feature to be built.",
+        "status_query": "Asks whether something is running, finished, or healthy.",
+        "bug_report": "Reports that something already built is broken or wrong.",
+        "feedback": "Praise, complaint, suggestion, or small talk - nothing to build or check.",
+    },
+}}
+_ACK = {
+    "new_idea": "새 아이디어 접수했어요. 바로 만들기 시작할게요.",
+    "status_query": "상태 확인해볼게요.",
+    "bug_report": "버그 접수했어요. 원인부터 찾아볼게요.",
+    "feedback": "의견 잘 받았어요. 고맙습니다.",
+}
+
+
+def _jev_intent(message: str) -> tuple[str, str] | None:
+    """의도만 Jev 로 먼저 가른다. 확신이 낮거나 호출이 안 되면 None (크루로 폴백)."""
+    try:
+        answer = jev.ask({"message": message}, _INTENT_QUESTION)["answers"]["intent"]
+    except jev.JevError:
+        return None
+    if answer["confidence"] < _INTENT_CONFIDENCE:
+        return None
+    return answer["choice"], _ACK[answer["choice"]]
 
 
 def _specialist_agents() -> list[Agent]:
@@ -184,10 +215,16 @@ def _handle_feedback(message: str, reply: str) -> dict:
 
 
 def route_message(message: str, *, kickoff: Callable[[str], str] | None = None) -> dict:
-    """사용자 메시지를 매니저(Process.hierarchical)가 판단해 7개 전문가 중 하나로 위임하고,
-    그 결과 라벨에 따라 실제 처리(새 아이디어/상태확인/버그수정/피드백응대)를 라우팅한다."""
-    kickoff = kickoff or _default_kickoff
-    intent, reply = _parse_manager_result(kickoff(message))
+    """사용자 메시지의 의도를 갈라 실제 처리(새 아이디어/상태확인/버그수정/피드백응대)로 보낸다.
+
+    1차: Jev 로 의도 라벨 하나만 받는다(1회 호출). 확신이 0.8 이상이면 그대로 간다.
+    2차: 키가 없거나 확신이 낮으면 기존대로 매니저(Process.hierarchical)가 7개 전문가 중 하나로 위임한다.
+    kickoff 을 직접 넘기면(시험 등) Jev 를 건너뛴다."""
+    빠른판정 = _jev_intent(message) if kickoff is None else None
+    if 빠른판정:
+        intent, reply = 빠른판정
+    else:
+        intent, reply = _parse_manager_result((kickoff or _default_kickoff)(message))
 
     if intent == "new_idea":
         return _handle_new_idea(message, reply)
